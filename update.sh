@@ -95,7 +95,7 @@ install -m 644 requirements.txt "$APP/requirements.txt"
 install -m 644 alice-gemini.service "$UNIT"
 install -d -m 755 /etc/nginx/snippets
 install -m 644 nginx-alice.location.conf /etc/nginx/snippets/alice-gemini-location.conf
-for f in INSTALL.md CHANGELOG.md CONTEXT.md CONSTRAINTS.md update.sh install.sh; do
+for f in INSTALL.md update.sh install.sh; do
   [ -f "$f" ] && install -m 644 "$f" "$APP/"
 done
 

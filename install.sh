@@ -1,5 +1,5 @@
 #!/bin/bash
-# Первая установка alice-gemini 1.0.0 на N50.
+# Первая установка alice-gemini.
 #   sudo bash install.sh
 # Если служба уже стоит — запускается update.sh (alice.env не затирается).
 # Блок nginx 443 установщик не меняет: фрагмент кладётся в snippets.
@@ -42,8 +42,8 @@ sudo -u alice-gemini /opt/alice-gemini/venv/bin/pip install -r requirements.txt
 echo "== код"
 install -m 640 -o alice-gemini -g alice-gemini app/main.py /opt/alice-gemini/app/main.py
 install -m 644 requirements.txt /opt/alice-gemini/requirements.txt
-for f in INSTALL.md CHANGELOG.md CONTEXT.md CONSTRAINTS.md update.sh install.sh; do
-  install -m 644 "$f" "/opt/alice-gemini/$f"
+for f in INSTALL.md update.sh install.sh; do
+  [ -f "$f" ] && install -m 644 "$f" "/opt/alice-gemini/$f"
 done
 install -m 644 alice-gemini.service /etc/systemd/system/alice-gemini.service
 install -d -m 755 /etc/nginx/snippets

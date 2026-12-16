@@ -1,8 +1,6 @@
 # Навык Gemini/Groq для Алисы
 
-**Версия:** `1.0.0`  
-Изменения — [`CHANGELOG.md`](CHANGELOG.md).  
-Состояние — [`CONTEXT.md`](CONTEXT.md), установка — [`INSTALL.md`](INSTALL.md), ограничения — [`CONSTRAINTS.md`](CONSTRAINTS.md).
+**Версия:** `1.0.0`
 
 Приватный вебхук навыка Яндекс Алисы: основная модель **Gemini**, при таймауте или ошибке — тот же вопрос уходит в **Groq**. Служба слушает только `127.0.0.1`, снаружи — HTTPS через nginx.
 
@@ -52,7 +50,6 @@ sudo bash install.sh
 - [INSTALL.md](INSTALL.md) — установка, nginx, обновление и откат
 - [docs/API-KEYS.md](docs/API-KEYS.md) — получение ключей Gemini и Groq
 - [docs/YANDEX-SKILL.md](docs/YANDEX-SKILL.md) — создание и настройка навыка в Диалогах
-- [CHANGELOG.md](CHANGELOG.md) · [CONSTRAINTS.md](CONSTRAINTS.md) · [CONTEXT.md](CONTEXT.md)
 
 ## После установки
 
