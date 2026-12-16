@@ -17,7 +17,7 @@ sudo bash install.sh
 
 1. Создаёт пользователя `alice-gemini`, каталоги `/opt/alice-gemini`, `/var/lib/alice-gemini`, `/etc/alice-gemini`.
 2. Ставит venv и зависимости из `requirements.txt`.
-3. Копирует код, юнит systemd и фрагмент nginx в `/etc/nginx/snippets/alice-gemini-location.conf`.
+3. Копирует код и юнит systemd; генерирует фрагмент nginx в `/etc/nginx/snippets/alice-gemini-location.conf` по `ALICE_WEBHOOK_PATH` (по умолчанию `/alice`).
 4. Если `/etc/alice-gemini/alice.env` ещё нет — создаёт из шаблона и **выходит**: впишите ключи, затем снова `sudo bash install.sh`.
 5. Проверяет, что в `alice.env` заданы `GEMINI_API_KEY` и `GROQ_API_KEY` (не заглушки `ВАШ_…`).
 6. Включает и запускает службу `alice-gemini`, ждёт ответ `/health`.
@@ -34,9 +34,11 @@ sudo bash install.sh
 
 ## 2. nginx
 
-Установщик **не** правит боевой `server` на 443. Фрагмент лежит в:
+Установщик **не** правит боевой `server` на 443 и **не** перезагружает nginx. Фрагмент генерируется в:
 
 `/etc/nginx/snippets/alice-gemini-location.conf`
+
+Путь берётся из `ALICE_WEBHOOK_PATH` в `alice.env` (шаблон `nginx-alice.location.conf` содержит плейсхолдер).
 
 В нужный `server { listen 443 … }` добавьте, например:
 
@@ -52,7 +54,8 @@ include /etc/nginx/snippets/alice-gemini-location.conf;
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Снаружи вебхук будет: `https://ВАШ_ДОМЕН/alice` (только POST).
+Снаружи вебхук: `https://ВАШ_ДОМЕН` + путь из `ALICE_WEBHOOK_PATH` (по умолчанию `/alice`, только POST).
+После смены пути: `sudo bash update.sh` (или `install.sh`), `systemctl restart alice-gemini`, `nginx -t && reload`, новый URL в Диалогах.
 
 ## 3. Конфигурация (`alice.env`)
 
@@ -65,6 +68,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | `GEMINI_MODEL` | модель Gemini (по умолчанию `gemini-3.1-flash-lite`) |
 | `GEMINI_PROXY` | исходящий прокси для Gemini и Groq (пусто — без прокси) |
 | `ALICE_DB_PATH` | путь к SQLite (по умолчанию `/var/lib/alice-gemini/dialogs.sqlite3`) |
+| `ALICE_WEBHOOK_PATH` | URL-путь POST-вебхука (пусто → `/alice`); совпадает с nginx `location` и URL в Диалогах |
 | `SKILL_ID` | необязательный id навыка; пусто — проверка выключена |
 
 После правки env:
@@ -97,5 +101,5 @@ journalctl -u alice-gemini -f
 |---|---|
 | Служба не стартует | заглушки в `alice.env`; смотрите `journalctl -u alice-gemini -n 50` |
 | Gemini 503 / таймаут | ожидаемо при перегрузе; должен ответить Groq |
-| Алиса: «навык не отвечает» | nginx `location = /alice`, `nginx -t`, таймауты proxy ≤ 4 с |
+| Алиса: «навык не отвечает» | `ALICE_WEBHOOK_PATH`, nginx `location` и URL в Диалогах совпадают; `nginx -t`, таймауты proxy ≤ 4 с |
 | Нет ответа с российского IP у Gemini | VPS вне ограничения или задайте `GEMINI_PROXY` |

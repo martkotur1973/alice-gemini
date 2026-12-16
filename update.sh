@@ -13,6 +13,66 @@ UNIT=/etc/systemd/system/alice-gemini.service
 B=/var/backups/alice-gemini
 PY="$APP/venv/bin/python"
 
+write_nginx_snippet() {
+  local envf="${1:-}"
+  python3 - nginx-alice.location.conf /etc/nginx/snippets/alice-gemini-location.conf "$envf" <<'PY'
+import re, sys
+
+tpl_path, out_path = sys.argv[1], sys.argv[2]
+env_path = sys.argv[3] if len(sys.argv) > 3 else ""
+
+SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+def normalize_webhook_path(raw):
+    s = (raw or "").strip()
+    if not s:
+        s = "/alice"
+    if not s.startswith("/"):
+        s = "/" + s
+    if s == "/":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be / (root)")
+    while len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    if s == "/health":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be /health (reserved)")
+    if " " in s or ".." in s or "//" in s:
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH: {raw!r}")
+    segments = s.split("/")[1:]
+    if any(not seg for seg in segments):
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH (empty segment): {raw!r}")
+    for seg in segments:
+        if not SEGMENT_RE.match(seg):
+            raise ValueError(
+                f"invalid ALICE_WEBHOOK_PATH segment {seg!r}: "
+                "use ASCII letters, digits, _, -, . only"
+            )
+    return s
+
+raw = ""
+if env_path:
+    try:
+        for line in open(env_path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            if key.strip() == "ALICE_WEBHOOK_PATH":
+                raw = val.strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+
+try:
+    path = normalize_webhook_path(raw)
+except ValueError as exc:
+    print(f"!! {exc}", file=sys.stderr)
+    sys.exit(1)
+
+tpl = open(tpl_path, encoding="utf-8").read()
+open(out_path, "w", encoding="utf-8").write(tpl.replace("__ALICE_WEBHOOK_PATH__", path))
+print(f"== nginx snippet: webhook path {path}")
+PY
+}
+
 [ -f "$APP/app/main.py" ] || { echo "!! alice-gemini не установлена — sudo bash install.sh"; exit 1; }
 [ -x "$PY" ] || { echo "!! нет $PY"; exit 1; }
 
@@ -94,8 +154,8 @@ install -m 640 -o alice-gemini -g alice-gemini app/main.py "$APP/app/main.py"
 install -m 644 requirements.txt "$APP/requirements.txt"
 install -m 644 alice-gemini.service "$UNIT"
 install -d -m 755 /etc/nginx/snippets
-install -m 644 nginx-alice.location.conf /etc/nginx/snippets/alice-gemini-location.conf
-for f in INSTALL.md update.sh install.sh; do
+write_nginx_snippet "$ENVF"
+for f in INSTALL.md CHANGELOG.md CONTEXT.md CONSTRAINTS.md update.sh install.sh; do
   [ -f "$f" ] && install -m 644 "$f" "$APP/"
 done
 
@@ -135,3 +195,5 @@ fi
 echo "== обновление завершено: $($PY "$APP/app/main.py" --version)"
 echo "== откат: sudo $APP/update.sh --rollback"
 echo "! nginx не перезагружался. Фрагмент обновлён: /etc/nginx/snippets/alice-gemini-location.conf"
+echo "   путь из ALICE_WEBHOOK_PATH в alice.env; после смены пути: systemctl restart alice-gemini,"
+echo "   nginx -t && systemctl reload nginx, обновите URL в Яндекс Диалогах"

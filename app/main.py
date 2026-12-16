@@ -1,12 +1,13 @@
 """Вебхук навыка Алисы «Безумный дом»: Gemini, при сбое — Groq.
 
-Слушает 127.0.0.1:8765. Снаружи — только nginx, location = /alice.
+Слушает 127.0.0.1:8765. Снаружи — nginx на пути из ALICE_WEBHOOK_PATH (по умолчанию /alice).
 История диалога — SQLite, не session_state Алисы (лимит 1 КБ).
 """
 
 import json
 import logging
 import os
+import re
 import sys
 import time
 
@@ -15,7 +16,42 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+
+_PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def normalize_webhook_path(raw: str | None) -> str:
+    """Нормализует ALICE_WEBHOOK_PATH; при ошибке — ValueError с пояснением."""
+    s = (raw or "").strip()
+    if not s:
+        s = "/alice"
+    if not s.startswith("/"):
+        s = "/" + s
+    if s == "/":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be / (root)")
+    while len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    if s == "/health":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be /health (reserved)")
+    if " " in s or ".." in s or "//" in s:
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH: {raw!r}")
+    segments = s.split("/")[1:]
+    if any(not seg for seg in segments):
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH (empty segment): {raw!r}")
+    for seg in segments:
+        if not _PATH_SEGMENT_RE.match(seg):
+            raise ValueError(
+                f"invalid ALICE_WEBHOOK_PATH segment {seg!r}: "
+                "use ASCII letters, digits, _, -, . only"
+            )
+    return s
+
+
+try:
+    WEBHOOK_PATH = normalize_webhook_path(os.environ.get("ALICE_WEBHOOK_PATH"))
+except ValueError as exc:
+    raise RuntimeError(str(exc)) from exc
 
 logging.basicConfig(
     level=logging.INFO,
@@ -131,8 +167,8 @@ async def startup():
         await db.commit()
 
     log.info(
-        "alice-gemini %s started; primary=%s fallback=%s",
-        VERSION, MODEL, GROQ_MODEL,
+        "alice-gemini %s started; webhook=%s primary=%s fallback=%s",
+        VERSION, WEBHOOK_PATH, MODEL, GROQ_MODEL,
     )
 
 
@@ -304,12 +340,12 @@ async def health():
     return {
         "status": "ok",
         "version": VERSION,
+        "webhook_path": WEBHOOK_PATH,
         "primary": MODEL,
         "fallback": GROQ_MODEL,
     }
 
 
-@app.post("/alice")
 async def alice_webhook(request: Request):
     try:
         data = await request.json()
@@ -363,6 +399,9 @@ async def alice_webhook(request: Request):
         )
 
 
+app.add_api_route(WEBHOOK_PATH, alice_webhook, methods=["POST"])
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if "--version" in args:
@@ -373,9 +412,17 @@ def main(argv=None):
         if missing:
             print("!! нет переменных: " + ", ".join(missing))
             return 1
-        print("OK " + VERSION)
+        try:
+            normalize_webhook_path(os.environ.get("ALICE_WEBHOOK_PATH"))
+        except ValueError as exc:
+            print(f"!! {exc}")
+            return 1
+        print("OK " + VERSION + " webhook=" + WEBHOOK_PATH)
         return 0
-    print("Запуск: uvicorn main:app --host 127.0.0.1 --port 8765")
+    print(
+        f"Запуск: uvicorn main:app --host 127.0.0.1 --port 8765 "
+        f"(POST {WEBHOOK_PATH})"
+    )
     return 2
 
 

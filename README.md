@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](LICENSE)
 
-**Версия:** `1.0.0`
+**Версия:** `1.1.0`
 
 Приватный вебхук навыка Яндекс Алисы: основная модель **Gemini**, при таймауте или ошибке — тот же вопрос уходит в **Groq**. Служба слушает только `127.0.0.1`, снаружи — HTTPS через nginx.
 
@@ -10,7 +10,7 @@
 
 ## Возможности
 
-- Вебхук `POST /alice` в формате Яндекс Диалогов
+- Вебхук `POST` на настраиваемый путь (`ALICE_WEBHOOK_PATH`, по умолчанию `/alice`) в формате Яндекс Диалогов
 - Gemini как основная модель, Groq как резерв (бюджет ответа под лимит Алисы ~4,5 с)
 - История диалога в SQLite (не в `session_state` Алисы)
 - Фразы «стоп», «хватит», «пока», «выход» завершают навык и очищают историю
@@ -22,16 +22,16 @@
 | Компонент | Зачем |
 |---|---|
 | Ubuntu/Debian, **Python 3.11+** | служба |
-| **nginx** с уже настроенным HTTPS (свой домен) | проксирование `/alice` |
+| **nginx** с уже настроенным HTTPS (свой домен) | проксирование пути из `ALICE_WEBHOOK_PATH` |
 | Ключи **Gemini** и **Groq** | модели |
 | Аккаунт [Яндекс Диалогов](https://dialogs.yandex.ru/) | навык Алисы |
 
 ## Установка с GitHub
 
-Репозиторий: [martkotur1973/alice-gemini](https://github.com/martkotur1973/alice-gemini). Тег: `v1.0.0`.
+Репозиторий: [martkotur1973/alice-gemini](https://github.com/martkotur1973/alice-gemini). Тег: `v1.1.0`.
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/martkotur1973/alice-gemini.git
+git clone --branch v1.1.0 --depth 1 https://github.com/martkotur1973/alice-gemini.git
 cd alice-gemini
 sudo bash install.sh
 ```
@@ -42,8 +42,8 @@ sudo bash install.sh
 
 ```bash
 curl -fsSL -o alice-gemini.tgz \
-  https://github.com/martkotur1973/alice-gemini/archive/refs/tags/v1.0.0.tar.gz
-tar -xzf alice-gemini.tgz && cd alice-gemini-1.0.0
+  https://github.com/martkotur1973/alice-gemini/archive/refs/tags/v1.1.0.tar.gz
+tar -xzf alice-gemini.tgz && cd alice-gemini-1.1.0
 sudo bash install.sh
 ```
 
@@ -87,7 +87,7 @@ alice-gemini/
 - Служба только на `127.0.0.1:8765` — наружу не публиковать
 - Секреты только в `/etc/alice-gemini/alice.env` (640, `root:alice-gemini`)
 - В репозитории и архивах нет реальных ключей
-- nginx: `location = /alice`, только POST, тело до 32 КБ
+- nginx: точный `location` из `ALICE_WEBHOOK_PATH`, только POST, тело до 32 КБ
 
 ## Лицензия
 
@@ -97,4 +97,4 @@ alice-gemini/
 
 Программное обеспечение поставляется **«как есть» (AS IS)**, без каких‑либо явных или подразумеваемых гарантий. **Авторы не несут ответственности** за ущерб, убытки или иные последствия использования — подробности в разделах 15–16 текста [LICENSE](LICENSE).
 
-Версия: **1.0.0**.
+Версия: **1.1.0**.

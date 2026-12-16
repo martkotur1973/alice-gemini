@@ -1,11 +1,71 @@
 #!/bin/bash
-# Первая установка alice-gemini.
+# Первая установка alice-gemini 1.1.0 на N50.
 #   sudo bash install.sh
 # Если служба уже стоит — запускается update.sh (alice.env не затирается).
 # Блок nginx 443 установщик не меняет: фрагмент кладётся в snippets.
 set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "!! запускайте от root: sudo bash install.sh"; exit 1; }
+
+write_nginx_snippet() {
+  local envf="${1:-}"
+  python3 - nginx-alice.location.conf /etc/nginx/snippets/alice-gemini-location.conf "$envf" <<'PY'
+import re, sys
+
+tpl_path, out_path = sys.argv[1], sys.argv[2]
+env_path = sys.argv[3] if len(sys.argv) > 3 else ""
+
+SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+def normalize_webhook_path(raw):
+    s = (raw or "").strip()
+    if not s:
+        s = "/alice"
+    if not s.startswith("/"):
+        s = "/" + s
+    if s == "/":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be / (root)")
+    while len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    if s == "/health":
+        raise ValueError("ALICE_WEBHOOK_PATH cannot be /health (reserved)")
+    if " " in s or ".." in s or "//" in s:
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH: {raw!r}")
+    segments = s.split("/")[1:]
+    if any(not seg for seg in segments):
+        raise ValueError(f"invalid ALICE_WEBHOOK_PATH (empty segment): {raw!r}")
+    for seg in segments:
+        if not SEGMENT_RE.match(seg):
+            raise ValueError(
+                f"invalid ALICE_WEBHOOK_PATH segment {seg!r}: "
+                "use ASCII letters, digits, _, -, . only"
+            )
+    return s
+
+raw = ""
+if env_path:
+    try:
+        for line in open(env_path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            if key.strip() == "ALICE_WEBHOOK_PATH":
+                raw = val.strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+
+try:
+    path = normalize_webhook_path(raw)
+except ValueError as exc:
+    print(f"!! {exc}", file=sys.stderr)
+    sys.exit(1)
+
+tpl = open(tpl_path, encoding="utf-8").read()
+open(out_path, "w", encoding="utf-8").write(tpl.replace("__ALICE_WEBHOOK_PATH__", path))
+print(f"== nginx snippet: webhook path {path}")
+PY
+}
 
 for f in app/main.py requirements.txt alice-gemini.service alice.env.example update.sh nginx-alice.location.conf; do
   [ -f "$f" ] || { echo "!! нет файла $f — запускайте из распакованного архива"; exit 1; }
@@ -42,21 +102,23 @@ sudo -u alice-gemini /opt/alice-gemini/venv/bin/pip install -r requirements.txt
 echo "== код"
 install -m 640 -o alice-gemini -g alice-gemini app/main.py /opt/alice-gemini/app/main.py
 install -m 644 requirements.txt /opt/alice-gemini/requirements.txt
-for f in INSTALL.md update.sh install.sh; do
-  [ -f "$f" ] && install -m 644 "$f" "/opt/alice-gemini/$f"
+for f in INSTALL.md CHANGELOG.md CONTEXT.md CONSTRAINTS.md update.sh install.sh; do
+  install -m 644 "$f" "/opt/alice-gemini/$f"
 done
 install -m 644 alice-gemini.service /etc/systemd/system/alice-gemini.service
 install -d -m 755 /etc/nginx/snippets
-install -m 644 nginx-alice.location.conf /etc/nginx/snippets/alice-gemini-location.conf
 
 if [ ! -f /etc/alice-gemini/alice.env ]; then
   install -m 640 -o root -g alice-gemini alice.env.example /etc/alice-gemini/alice.env
+  write_nginx_snippet /etc/alice-gemini/alice.env
   echo "! создан /etc/alice-gemini/alice.env из шаблона — впишите ключи и снова запустите install.sh"
   echo "! фрагмент nginx: /etc/nginx/snippets/alice-gemini-location.conf (в server 443 вручную)"
+  echo "! путь вебхука: ALICE_WEBHOOK_PATH (по умолчанию /alice); после смены — restart службы и nginx -t && reload"
   exit 0
 fi
 chown root:alice-gemini /etc/alice-gemini/alice.env
 chmod 640 /etc/alice-gemini/alice.env
+write_nginx_snippet /etc/alice-gemini/alice.env
 
 /opt/alice-gemini/venv/bin/python - /etc/alice-gemini/alice.env <<'PY'
 import sys
@@ -95,4 +157,6 @@ fi
 echo "== alice-gemini $(/opt/alice-gemini/venv/bin/python /opt/alice-gemini/app/main.py --version) работает"
 echo "== health: $(curl -fsS -m 2 http://127.0.0.1:8765/health)"
 echo "! nginx сам не перезагружался. Фрагмент: /etc/nginx/snippets/alice-gemini-location.conf"
-echo "   включите его в server 443, затем: nginx -t && systemctl reload nginx"
+echo "   путь из ALICE_WEBHOOK_PATH в alice.env (по умолчанию /alice)"
+echo "   включите фрагмент в server 443, затем: nginx -t && systemctl reload nginx"
+echo "   после смены пути обновите URL вебхука в консоли Яндекс Диалогов"
