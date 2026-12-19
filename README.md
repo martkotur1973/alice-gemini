@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](LICENSE)
 
-**Версия:** `1.1.0`
+**Версия:** `1.1.1`
 
 Приватный вебхук навыка Яндекс Алисы: основная модель **Gemini**, при таймауте или ошибке — тот же вопрос уходит в **Groq**. Служба слушает только `127.0.0.1`, снаружи — HTTPS через nginx.
 
@@ -11,7 +11,7 @@
 ## Возможности
 
 - Вебхук `POST` на настраиваемый путь (`ALICE_WEBHOOK_PATH`, по умолчанию `/alice`) в формате Яндекс Диалогов
-- Gemini как основная модель, Groq как резерв (бюджет ответа под лимит Алисы ~4,5 с)
+- Gemini как основная модель, Groq как резерв (общие бюджеты 2 с / 1,55 с, запас до nginx 4 с)
 - История диалога в SQLite (не в `session_state` Алисы)
 - Фразы «стоп», «хватит», «пока», «выход» завершают навык и очищают историю
 - Необязательная проверка `SKILL_ID`
@@ -28,10 +28,10 @@
 
 ## Установка с GitHub
 
-Репозиторий: [martkotur1973/alice-gemini](https://github.com/martkotur1973/alice-gemini). Тег: `v1.1.0`.
+Репозиторий: [martkotur1973/alice-gemini](https://github.com/martkotur1973/alice-gemini). Тег: `v1.1.1`.
 
 ```bash
-git clone --branch v1.1.0 --depth 1 https://github.com/martkotur1973/alice-gemini.git
+git clone --branch v1.1.1 --depth 1 https://github.com/martkotur1973/alice-gemini.git
 cd alice-gemini
 sudo bash install.sh
 ```
@@ -42,8 +42,8 @@ sudo bash install.sh
 
 ```bash
 curl -fsSL -o alice-gemini.tgz \
-  https://github.com/martkotur1973/alice-gemini/archive/refs/tags/v1.1.0.tar.gz
-tar -xzf alice-gemini.tgz && cd alice-gemini-1.1.0
+  https://github.com/martkotur1973/alice-gemini/archive/refs/tags/v1.1.1.tar.gz
+tar -xzf alice-gemini.tgz && cd alice-gemini-1.1.1
 sudo bash install.sh
 ```
 
@@ -97,4 +97,4 @@ alice-gemini/
 
 Программное обеспечение поставляется **«как есть» (AS IS)**, без каких‑либо явных или подразумеваемых гарантий. **Авторы не несут ответственности** за ущерб, убытки или иные последствия использования — подробности в разделах 15–16 текста [LICENSE](LICENSE).
 
-Версия: **1.1.0**.
+Версия: **1.1.1**.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Первая установка alice-gemini 1.1.0 на N50.
+# Первая установка alice-gemini 1.1.1.
 #   sudo bash install.sh
 # Если служба уже стоит — запускается update.sh (alice.env не затирается).
 # Блок nginx 443 установщик не меняет: фрагмент кладётся в snippets.

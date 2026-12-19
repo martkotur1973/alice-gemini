@@ -4,6 +4,7 @@
 История диалога — SQLite, не session_state Алисы (лимит 1 КБ).
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -16,7 +17,12 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
+
+# Общие бюджеты HTTP (connect + read), сумма укладывается в proxy_read_timeout nginx (4 с).
+GEMINI_BUDGET_S = 2.0
+GROQ_BUDGET_S = 1.55
+NGINX_BUDGET_S = 4.0
 
 _PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -129,23 +135,18 @@ def _parts_text(value):
     return str(value or "").strip()
 
 
+def _remaining_s(deadline: float) -> float:
+    return max(0.0, deadline - time.monotonic())
+
+
+def _uniform_timeout(seconds: float) -> httpx.Timeout:
+    seconds = max(0.001, seconds)
+    return httpx.Timeout(seconds)
+
+
 def groq_text(message):
-    """Текст ответа Groq. У gpt-oss content бывает пустым, ответ лежит в reasoning."""
-    answer = _parts_text((message or {}).get("content"))
-    if answer:
-        return answer
-    reasoning = _parts_text(
-        (message or {}).get("reasoning")
-        or (message or {}).get("reasoning_content")
-    )
-    if not reasoning:
-        return ""
-    lines = [ln.strip() for ln in reasoning.replace("\r", "").split("\n") if ln.strip()]
-    tail = lines[-1] if lines else ""
-    if len(tail) > 400:
-        cut = tail[:400].rsplit(" ", 1)[0].strip()
-        tail = cut or tail[:400]
-    return tail
+    """Текст ответа Groq — только content; reasoning в голос не отдаём."""
+    return _parts_text((message or {}).get("content"))
 
 
 @app.on_event("startup")
@@ -236,33 +237,41 @@ async def delete_history(session_id):
         await db.commit()
 
 
-async def ask_gemini(history, user_text):
+async def ask_gemini(history, user_text, *, budget: float):
     contents = history + [{"role": "user", "parts": [{"text": user_text}]}]
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": contents,
         "generationConfig": {"temperature": 0.8, "maxOutputTokens": 150},
     }
-    timeout = httpx.Timeout(2.0, connect=0.8)
-    async with httpx.AsyncClient(timeout=timeout, proxy=PROXY, trust_env=False) as client:
-        response = await client.post(
-            GEMINI_URL,
-            headers={"x-goog-api-key": API_KEY, "Content-Type": "application/json"},
-            json=payload,
-        )
-        response.raise_for_status()
-        result = response.json()
+    if budget <= 0:
+        raise RuntimeError("Gemini budget exhausted")
 
-    candidates = result.get("candidates") or []
-    if not candidates:
-        raise RuntimeError("Gemini returned no candidates")
-    answer = _parts_text((candidates[0].get("content") or {}).get("parts"))
-    if not answer:
-        raise RuntimeError("Gemini returned empty answer")
-    return answer
+    async def _request():
+        timeout = _uniform_timeout(budget)
+        async with httpx.AsyncClient(timeout=timeout, proxy=PROXY, trust_env=False) as client:
+            response = await client.post(
+                GEMINI_URL,
+                headers={"x-goog-api-key": API_KEY, "Content-Type": "application/json"},
+                json=payload,
+            )
+            response.raise_for_status()
+            result = response.json()
+        candidates = result.get("candidates") or []
+        if not candidates:
+            raise RuntimeError("Gemini returned no candidates")
+        answer = _parts_text((candidates[0].get("content") or {}).get("parts"))
+        if not answer:
+            raise RuntimeError("Gemini returned empty answer")
+        return answer
+
+    try:
+        return await asyncio.wait_for(_request(), timeout=budget)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("Gemini timeout") from exc
 
 
-async def ask_groq(history, user_text):
+async def ask_groq(history, user_text, *, budget: float):
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     for item in history:
         role = item.get("role")
@@ -284,35 +293,43 @@ async def ask_groq(history, user_text):
         "max_completion_tokens": 400,
         "reasoning_effort": "low",
     }
-    timeout = httpx.Timeout(1.55, connect=0.7)
-    async with httpx.AsyncClient(timeout=timeout, proxy=PROXY, trust_env=False) as client:
-        response = await client.post(
-            GROQ_URL,
-            headers={
-                "Authorization": f"Bearer {GROQ_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
-        response.raise_for_status()
-        result = response.json()
+    if budget <= 0:
+        raise RuntimeError("Groq budget exhausted")
 
-    choices = result.get("choices") or []
-    if not choices:
-        raise RuntimeError("Groq returned no choices")
-    message = choices[0].get("message") or {}
-    answer = groq_text(message)
-    if not answer:
-        finish = choices[0].get("finish_reason")
-        raise RuntimeError(f"Groq returned empty answer ({finish})")
-    if not _parts_text(message.get("content")):
-        log.info("Groq content empty; spoken tail taken from reasoning")
-    return answer
+    async def _request():
+        timeout = _uniform_timeout(budget)
+        async with httpx.AsyncClient(timeout=timeout, proxy=PROXY, trust_env=False) as client:
+            response = await client.post(
+                GROQ_URL,
+                headers={
+                    "Authorization": f"Bearer {GROQ_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+            result = response.json()
+        choices = result.get("choices") or []
+        if not choices:
+            raise RuntimeError("Groq returned no choices")
+        message = choices[0].get("message") or {}
+        answer = groq_text(message)
+        if not answer:
+            finish = choices[0].get("finish_reason")
+            raise RuntimeError(f"Groq returned empty answer ({finish})")
+        return answer
+
+    try:
+        return await asyncio.wait_for(_request(), timeout=budget)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("Groq timeout") from exc
 
 
 async def ask_llm(history, user_text):
+    deadline = time.monotonic() + NGINX_BUDGET_S
+    gemini_budget = min(GEMINI_BUDGET_S, _remaining_s(deadline))
     try:
-        answer = await ask_gemini(history, user_text)
+        answer = await ask_gemini(history, user_text, budget=gemini_budget)
         log.info("Answer generated by Gemini: %d chars", len(answer))
         return answer, "gemini"
     except Exception as exc:
@@ -322,8 +339,9 @@ async def ask_llm(history, user_text):
             type(exc).__name__, status,
         )
 
+    groq_budget = min(GROQ_BUDGET_S, _remaining_s(deadline))
     try:
-        answer = await ask_groq(history, user_text)
+        answer = await ask_groq(history, user_text, budget=groq_budget)
         log.info("Answer generated by Groq: %d chars", len(answer))
         return answer, "groq"
     except Exception as exc:
